@@ -156,6 +156,22 @@
 
   .vat-line{margin-top:8px; padding-top:8px; border-top:1px dashed var(--line); font-family:var(--mono); font-size:11px; color:var(--text-dim); display:flex; flex-direction:column; gap:3px;}
   .vat-line b{color:var(--violet); font-weight:700;}
+  .vat-card{background:var(--surface); border:1px solid var(--line); border-radius:var(--radius); padding:14px 16px; margin-bottom:12px; cursor:pointer;}
+  .vat-card .vc-top{display:flex; justify-content:space-between; align-items:center; gap:8px;}
+  .vat-card .vc-title{font-weight:800; font-size:14px;}
+  .vat-card .vc-q{font-size:11px; color:var(--text-dim);}
+  .vat-card .vc-amt{font-family:var(--mono); font-size:17px; font-weight:800; color:var(--violet); margin-top:8px;}
+  .vat-card .vc-amt.refund{color:var(--income);}
+  .vat-card .vc-sub{font-family:var(--mono); font-size:10.5px; color:var(--text-dim); margin-top:3px;}
+  .vat-panel{background:var(--surface); border:1px solid var(--violet); border-radius:var(--radius); padding:14px; margin:-4px 0 16px;}
+  .vat-panel .month-nav button[disabled]{opacity:.3;}
+  .vat-table{font-family:var(--mono); font-size:11px;}
+  .vat-table .vt-row{display:grid; grid-template-columns:1fr auto auto; gap:10px; padding:6px 0; border-bottom:1px solid var(--line); color:var(--text-muted);}
+  .vat-table .vt-row span:not(:first-child){text-align:right; min-width:78px;}
+  .vat-table .vt-row span:first-child{font-family:var(--sans); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
+  .vat-table .vt-head{color:var(--text-dim); font-size:10px;}
+  .vat-half{margin-top:12px; padding:10px 12px; background:var(--surface-2); border-radius:10px; font-family:var(--mono); font-size:12px;}
+  .vat-half .cf-row{display:flex; justify-content:space-between; font-weight:800; margin-bottom:4px;}
   .supply-tag{font-size:10px; color:var(--violet); margin-top:10px; font-weight:700;}
   .supply-tag + .figures{margin-top:4px;}
   .cash-flow{margin-top:8px; padding-top:8px; border-top:1px dashed var(--line); font-family:var(--mono); font-size:11.5px; color:var(--text-muted);}
@@ -441,7 +457,7 @@
       <div class="chip-row" id="categoryChips"></div>
 
       <div id="evidenceBlock">
-        <div class="field-label">증빙 <span class="hint-sm">부가세 신고용</span></div>
+        <div class="field-label" id="evidenceLabel">증빙 <span class="hint-sm">부가세 신고용</span></div>
         <div class="chip-row" id="evidenceChips"></div>
       </div>
 
@@ -473,6 +489,7 @@
         <div class="stat"><div class="num" id="sumMargin">0%</div><div class="lbl">평균 수익률</div></div>
       </div>
       <div id="bizSection"></div>
+      <div id="vatSection"></div>
       <div id="siteCards"></div>
     </section>
 
@@ -1056,7 +1073,9 @@ function setType(t){
   state.type = t;
   document.querySelectorAll('.type-switch button').forEach(b => b.classList.toggle('active', b.dataset.type===t));
   document.getElementById('categoryLabel').textContent = t==='expense' ? '항목' : '항목 (수입)';
-  document.getElementById('evidenceBlock').style.display = t==='expense' ? 'block' : 'none';
+  document.getElementById('evidenceLabel').innerHTML = t==='expense'
+    ? '증빙 <span class="hint-sm">부가세 신고용</span>'
+    : '계산서 발행 여부 <span class="hint-sm">부가세 계산용</span>';
   state.category = null;
   state.evidence = (t === 'expense' && isCardMethod(state.method)) ? CARD_EVIDENCE : null;
   renderCategoryChips();
@@ -1173,9 +1192,35 @@ function renderCategoryChips(){
   });
 }
 
+const INCOME_EVIDENCE = [
+  { v:'계산서발행', label:'계산서 발행' },
+  { v:'현금(미발행)', label:'미발행' }
+];
+// 수입의 부가세 여부: 고른 값 우선, 예전 기록(선택 없음)은 현장 설정을 따름
+function incomeHasVat(t, site){
+  if(t.evidence) return t.evidence === '계산서발행';
+  site = site || siteOfTxn(t);
+  return !!(site && site.taxInvoice);
+}
 function renderEvidenceChips(){
   const wrap = document.getElementById('evidenceChips');
   wrap.innerHTML = '';
+  if(state.type === 'income'){
+    if(state.evidence && !INCOME_EVIDENCE.some(o => o.v === state.evidence)) state.evidence = null;
+    INCOME_EVIDENCE.forEach(o => {
+      const c = document.createElement('div');
+      c.className = 'chip evidence' + (state.evidence === o.v ? ' active' : '');
+      c.textContent = o.label;
+      c.onclick = () => { state.evidence = o.v; renderEvidenceChips(); updateSaveState(); };
+      wrap.appendChild(c);
+    });
+    const hint = document.createElement('div');
+    hint.className = 'evid-auto';
+    hint.style.width = '100%';
+    hint.innerHTML = '카드로 받은 잔금처럼 <b>부가세를 붙여 받은 돈</b>은 "계산서 발행"으로 골라주세요';
+    wrap.appendChild(hint);
+    return;
+  }
   if(state.type !== 'expense') return;
   if(isCardMethod(state.method)){
     state.evidence = CARD_EVIDENCE;
@@ -1202,14 +1247,14 @@ function formatAmountInput(el){
 function updateSaveState(){
   const amount = document.getElementById('amountInput').value.replace(/,/g,'');
   let ok = amount && Number(amount) > 0 && state.siteId && state.method && state.category;
-  if(state.type === 'expense') ok = ok && state.evidence;
+  ok = ok && state.evidence;
   document.getElementById('saveBtn').disabled = !ok;
 }
 
 async function saveTransaction(){
   const amount = Number(document.getElementById('amountInput').value.replace(/,/g,''));
   if(!amount || !state.siteId || !state.method || !state.category || !currentUser) return;
-  if(state.type === 'expense' && !state.evidence) return;
+  if(!state.evidence) return;
   const txn = {
     id: uid(),
     siteId: state.siteId,
@@ -1217,7 +1262,7 @@ async function saveTransaction(){
     amount,
     method: state.method,
     category: state.category,
-    evidence: state.type === 'expense' ? state.evidence : null,
+    evidence: state.evidence,
     date: document.getElementById('dateInput').value || todayStr(),
     memo: document.getElementById('memoInput').value.trim(),
     authorId: currentUser.id,
@@ -1340,7 +1385,14 @@ function openTxnEdit(id){
       if(curCat === t.category && type === t.type && !cats.includes(curCat)) cats.push(curCat);
       $('edCategory').innerHTML = cats.map(c => opt(c, c, c === curCat)).join('');
       const w = $('edEvidWrap');
-      if(type !== 'expense'){ evidence = null; w.innerHTML = ''; return; }
+      if(type !== 'expense'){
+        const site = data.sites.find(x => x.id === $('edSite').value);
+        const cur = INCOME_EVIDENCE.some(o => o.v === evidence) ? evidence : (incomeHasVat({ evidence: null }, site) ? '계산서발행' : '현금(미발행)');
+        w.innerHTML = `<div class="mlabel">계산서 발행 여부</div><select id="edEvid">${INCOME_EVIDENCE.map(o => opt(o.v, o.label, o.v === cur)).join('')}</select>`;
+        evidence = $('edEvid').value;
+        $('edEvid').onchange = () => { evidence = $('edEvid').value; };
+        return;
+      }
       if(isCardMethod(method)){ evidence = CARD_EVIDENCE; w.innerHTML = `<div class="mlabel">증빙</div><div class="mfixed">카드매출전표 (자동)</div>`; return; }
       const evs = evidenceOptions(method);
       if(evidence && !evs.includes(evidence)) evs.push(evidence); // 원천징수 등 기존 값 유지
@@ -1371,7 +1423,7 @@ function openTxnEdit(id){
       t.siteId = $('edSite').value;
       t.method = $('edMethod').value;
       t.category = $('edCategory').value;
-      t.evidence = type === 'expense' ? ($('edEvid') ? $('edEvid').value : (isCardMethod(t.method) ? CARD_EVIDENCE : t.evidence)) : null;
+      t.evidence = type === 'expense' ? ($('edEvid') ? $('edEvid').value : (isCardMethod(t.method) ? CARD_EVIDENCE : t.evidence)) : ($('edEvid') ? $('edEvid').value : t.evidence || null);
       t.date = $('edDate').value || t.date;
       t.memo = memo;
     }
@@ -1408,10 +1460,16 @@ async function deleteTxn(id){
    수입: 받은 돈 ÷ 1.1 / 지출: 공제 가능 증빙(계산서·카드·현금영수증)만 ÷ 1.1, 인건비·현금(미발행)은 그대로.
    실제 남은 돈 = 받은 돈 − 나간 돈 − 낼 부가세(매출부가세 − 매입세액) = 공급가 수입 − 공급가 지출 */
 function siteOfTxn(t){ return data.sites.find(x => x.id === t.siteId); }
+// 부가세를 따지는 현장: 계산서 발행 현장이거나, 계산서 발행(카드 잔금 등) 수입이 한 건이라도 있는 현장
+function siteVatOn(site){
+  if(!site) return false;
+  if(site.taxInvoice) return true;
+  return data.transactions.some(t => t.siteId === site.id && t.type === 'income' && t.evidence === '계산서발행');
+}
 function supplyOf(t, site){
   site = site || siteOfTxn(t);
-  if(!site || !site.taxInvoice) return t.amount;
-  if(t.type === 'income') return Math.round(t.amount / 1.1);
+  if(t.type === 'income') return incomeHasVat(t, site) ? Math.round(t.amount / 1.1) : t.amount;
+  if(!siteVatOn(site)) return t.amount;
   return isDeductibleEvidence(t.evidence) ? Math.round(t.amount / 1.1) : t.amount;
 }
 function computeSiteStats(siteId){
@@ -1434,6 +1492,7 @@ function computeSiteStats(siteId){
 
 function renderSites(){
   renderBizSection();
+  renderVatSection();
   const activeSites = projectSites().filter(s=>!s.archived);
   document.getElementById('sumSites').textContent = activeSites.length;
   let totalProfit = 0, marginSum = 0, marginCount = 0;
@@ -1479,7 +1538,8 @@ function buildSiteCard(s, st){
     const marginClass = st.income===0 && st.expense===0 ? 'flat' : (st.margin>=0 ? 'pos':'neg');
 
     let vatHtml = '';
-    if(s.taxInvoice){
+    const vatOn = siteVatOn(s);
+    if(vatOn){
       const due = st.vatDue;
       vatHtml = `<div class="cash-flow">
         <div class="cf-row"><span>받은 돈 (부가세 포함)</span><span>${fmt(st.grossIncome)}</span></div>
@@ -1504,9 +1564,9 @@ function buildSiteCard(s, st){
         <div class="margin-tag ${marginClass}">${st.income===0 && st.expense===0 ? '기록없음' : (st.margin>=0?'+':'') + st.margin.toFixed(1)+'%'}</div>
       </div>
       <div class="gauge"><div class="fill" style="width:${pct}%"></div><div class="tick" style="left:70%"></div></div>
-      ${s.taxInvoice ? '<div class="supply-tag">공급가 기준 (부가세 제외)</div>' : ''}
+      ${vatOn ? '<div class="supply-tag">공급가 기준 (부가세 제외)</div>' : ''}
       <div class="figures">
-        <span class="in"><small>${s.taxInvoice ? '매출' : '수입'}</small>${fmt(st.income)}</span>
+        <span class="in"><small>${vatOn ? '매출' : '수입'}</small>${fmt(st.income)}</span>
         <span class="out"><small>지출</small>${fmt(st.expense)}</span>
         <span class="net"><small>이윤</small>${fmt(st.profit)}</span>
       </div>
@@ -1607,11 +1667,99 @@ function processBreakdownHtml(txns, site){
   }).join('');
   const unset = procs['공정 미지정'];
   return `<div class="proc-box">
-    <div class="panel-sub" style="margin-top:0;">공정별 지출${site && site.taxInvoice ? ' (공급가)' : ''} <span class="hint-sm">누르면 상세 내역</span></div>
+    <div class="panel-sub" style="margin-top:0;">공정별 지출${site && siteVatOn(site) ? ' (공급가)' : ''} <span class="hint-sm">누르면 상세 내역</span></div>
     <div class="proc-legend">${legend}</div>
     ${rows}
     <div class="hint-sm" style="margin:6px 0 4px;">식비와 공정이 안 적힌 자재·기타는 공과잡비로 묶여요.${unset ? ` 공정 미지정은 공정이 안 적힌 인건비예요${isAdmin() ? ' (✎로 공정 지정)' : ''}.` : ''}</div>
   </div>`;
+}
+
+/* ---------- 현장현황: 분기별 부가세 ----------
+   기록 날짜 기준. 매출세액 = 계산서 발행(부가세 붙여 받은) 수입의 1/11,
+   매입세액 = 공제 가능 증빙(계산서·카드·현금영수증) 지출의 1/11 — 현장·운영·영업 모두.
+   일반과세자: 1~6월분은 7/25, 7~12월분은 다음 해 1/25까지 확정신고 (최종 금액은 세무사 확인) */
+function quarterKey(date){
+  const d = String(date || '');
+  const y = d.slice(0, 4), m = Number(d.slice(5, 7)) || 1;
+  return `${y}-Q${Math.ceil(m / 3)}`;
+}
+function shiftQuarter(qk, n){
+  let y = Number(qk.slice(0, 4)), q = Number(qk.slice(6)) + n;
+  while(q > 4){ q -= 4; y++; }
+  while(q < 1){ q += 4; y--; }
+  return `${y}-Q${q}`;
+}
+function quarterLabel(qk){
+  const q = Number(qk.slice(6));
+  return `${qk.slice(0, 4)}년 ${q}분기 (${q * 3 - 2}~${q * 3}월)`;
+}
+function computeVatQuarter(qk){
+  const rows = {};
+  let outVat = 0, inVat = 0, outSupply = 0, inSupply = 0, noVatIncome = 0;
+  const row = id => rows[id] || (rows[id] = { id, outVat: 0, inVat: 0 });
+  data.transactions.forEach(t => {
+    if(quarterKey(t.date) !== qk) return;
+    const site = siteOfTxn(t);
+    if(t.type === 'income'){
+      if(incomeHasVat(t, site)){
+        const sup = Math.round(t.amount / 1.1);
+        outSupply += sup; outVat += t.amount - sup; row(t.siteId).outVat += t.amount - sup;
+      } else noVatIncome += t.amount;
+    } else if(isDeductibleEvidence(t.evidence)){
+      const sup = Math.round(t.amount / 1.1);
+      inSupply += sup; inVat += t.amount - sup; row(t.siteId).inVat += t.amount - sup;
+    }
+  });
+  return { qk, outVat, inVat, outSupply, inSupply, noVatIncome, due: outVat - inVat, rows: Object.values(rows) };
+}
+function toggleVatPanel(){ uiState.vatOpen = !uiState.vatOpen; renderVatSection(); }
+function setVatQuarter(qk){ uiState.vatQ = qk; renderVatSection(); }
+function renderVatSection(){
+  const wrap = document.getElementById('vatSection');
+  if(!wrap) return;
+  const nowQ = quarterKey(todayStr());
+  const qk = uiState.vatQ || nowQ;
+  const v = computeVatQuarter(qk);
+  const dueLabel = d => d >= 0 ? '낼 부가세' : '돌려받을 부가세';
+  let html = `<div class="vat-card" onclick="toggleVatPanel()">
+    <div class="vc-top"><span class="vc-title">분기별 부가세</span><span class="vc-q">${quarterLabel(qk)} <span class="chev">${uiState.vatOpen ? '▴' : '▾'}</span></span></div>
+    <div class="vc-amt ${v.due >= 0 ? '' : 'refund'}">${dueLabel(v.due)} ${fmt(Math.abs(v.due))}</div>
+    <div class="vc-sub">매출세액 ${fmt(v.outVat)} − 매입세액 ${fmt(v.inVat)}</div>
+  </div>`;
+  if(uiState.vatOpen){
+    const q = Number(qk.slice(6));
+    const half = q <= 2 ? [`${qk.slice(0, 4)}-Q1`, `${qk.slice(0, 4)}-Q2`] : [`${qk.slice(0, 4)}-Q3`, `${qk.slice(0, 4)}-Q4`];
+    const hv = half.map(computeVatQuarter);
+    const halfDue = hv[0].due + hv[1].due;
+    const deadline = q <= 2 ? `${qk.slice(0, 4)}년 7월 25일` : `${Number(qk.slice(0, 4)) + 1}년 1월 25일`;
+    const order = r => { const s = data.sites.find(x => x.id === r.id); return s && s.kind ? 1 : 0; };
+    const rows = v.rows.slice().sort((a, b) => order(a) - order(b) || (b.outVat + b.inVat) - (a.outVat + a.inVat));
+    html += `<div class="vat-panel">
+      <div class="month-nav">
+        <button onclick="setVatQuarter('${shiftQuarter(qk, -1)}')">◀</button>
+        <span>${quarterLabel(qk)}</span>
+        <button onclick="setVatQuarter('${shiftQuarter(qk, 1)}')" ${qk >= nowQ ? 'disabled' : ''}>▶</button>
+      </div>
+      <div class="cash-flow" style="border-top:none; margin-top:0; padding-top:0;">
+        <div class="cf-row"><span>매출 공급가 (계산서 발행 수입)</span><span>${fmt(v.outSupply)}</span></div>
+        <div class="cf-row"><span>매출세액</span><span>${fmt(v.outVat)}</span></div>
+        <div class="cf-row"><span>매입 공급가 (공제 가능 지출)</span><span>${fmt(v.inSupply)}</span></div>
+        <div class="cf-row"><span>− 매입세액</span><span>${fmt(v.inVat)}</span></div>
+        <div class="cf-row total"><span>= ${dueLabel(v.due)}</span><span>${fmt(Math.abs(v.due))}</span></div>
+      </div>
+      ${rows.length ? `<div class="panel-sub">현장·운영·영업별</div>
+      <div class="vat-table">
+        <div class="vt-row vt-head"><span>구분</span><span>매출세액</span><span>매입세액</span></div>
+        ${rows.map(r => `<div class="vt-row"><span>${escapeHtml(siteName(r.id))}</span><span>${fmt(r.outVat)}</span><span>${fmt(r.inVat)}</span></div>`).join('')}
+      </div>` : '<div class="empty">이 분기에는 부가세 관련 기록이 없어요</div>'}
+      ${v.noVatIncome ? `<div class="hint-sm" style="margin-top:8px;">미발행 수입 ${fmt(v.noVatIncome)}은 부가세 계산에서 빠져 있어요.</div>` : ''}
+      <div class="vat-half">
+        <div class="cf-row"><span>${q <= 2 ? '1기 (1~6월)' : '2기 (7~12월)'} 합계</span><span>${dueLabel(halfDue)} ${fmt(Math.abs(halfDue))}</span></div>
+        <div class="hint-sm">확정신고 기한 ${deadline} · 최종 금액은 세무사 확인</div>
+      </div>
+    </div>`;
+  }
+  wrap.innerHTML = html;
 }
 
 /* ---------- 현장현황: 운영 · 영업 ---------- */
