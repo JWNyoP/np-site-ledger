@@ -172,6 +172,15 @@
   .vat-table .vt-head{color:var(--text-dim); font-size:10px;}
   .vat-half{margin-top:12px; padding:10px 12px; background:var(--surface-2); border-radius:10px; font-family:var(--mono); font-size:12px;}
   .vat-half .cf-row{display:flex; justify-content:space-between; font-weight:800; margin-bottom:4px;}
+  .profit-card .vc-amt.pos{color:var(--income);}
+  .profit-card .vc-amt.neg{color:var(--expense);}
+  .profit-card .vc-pct{font-size:12px; color:var(--text-muted); font-weight:700; margin-left:4px;}
+  .profit-panel{border-color:var(--income);}
+  .profit-panel .chip-row{gap:6px;}
+  .profit-panel input[type=date]{width:100%;}
+  .mini-btns{display:flex; gap:6px; margin-top:8px;}
+  .mini-btns button{flex:1; background:var(--surface-2); border:1px solid var(--line); color:var(--text-muted); border-radius:8px; padding:7px 4px; font-size:11px; cursor:pointer; font-family:var(--sans);}
+  .vat-half .pos{color:var(--income);} .vat-half .neg{color:var(--expense);}
   .supply-tag{font-size:10px; color:var(--violet); margin-top:10px; font-weight:700;}
   .supply-tag + .figures{margin-top:4px;}
   .cash-flow{margin-top:8px; padding-top:8px; border-top:1px dashed var(--line); font-family:var(--mono); font-size:11.5px; color:var(--text-muted);}
@@ -485,9 +494,10 @@
     <section class="tab" id="tab-sites">
       <div class="summary-bar">
         <div class="stat"><div class="num" id="sumSites">0</div><div class="lbl">진행 현장</div></div>
-        <div class="stat"><div class="num" id="sumProfit">₩0</div><div class="lbl">총 이윤 (부가세 제외)</div></div>
+        <div class="stat"><div class="num" id="sumProfit">₩0</div><div class="lbl">현장 이윤 (부가세 제외)</div></div>
         <div class="stat"><div class="num" id="sumMargin">0%</div><div class="lbl">평균 수익률</div></div>
       </div>
+      <div id="profitSection"></div>
       <div id="bizSection"></div>
       <div id="vatSection"></div>
       <div id="siteCards"></div>
@@ -1491,6 +1501,7 @@ function computeSiteStats(siteId){
 }
 
 function renderSites(){
+  renderProfitSection();
   renderBizSection();
   renderVatSection();
   const activeSites = projectSites().filter(s=>!s.archived);
@@ -1672,6 +1683,146 @@ function processBreakdownHtml(txns, site){
     ${rows}
     <div class="hint-sm" style="margin:6px 0 4px;">식비와 공정이 안 적힌 자재·기타는 공과잡비로 묶여요.${unset ? ` 공정 미지정은 공정이 안 적힌 인건비예요${isAdmin() ? ' (✎로 공정 지정)' : ''}.` : ''}</div>
   </div>`;
+}
+
+/* ---------- 현장현황: 회사 총 이윤 ----------
+   고른 현장의 이윤(공급가, 기간 없이 전체) − 고른 기간의 운영·영업 비용(공제 증빙은 ÷1.1) = 총 이윤.
+   대표 월급은 운영·영업 비용에서 빼서 따로 표시.
+   대표 월급 판단: 메모·항목에 '박준우' 또는 '대표'가 있는 월급/급여, 또는 메모가 비었거나 '월급'뿐인 '월급' 항목 */
+const PROFIT_OPTS_KEY = 'np-ledger-profit-opts';
+function isCeoSalary(t){
+  if(t.type !== 'expense') return false;
+  const memo = (t.memo || '').trim(), cat = t.category || '';
+  const isPay = /월급|급여/.test(cat + ' ' + memo);
+  if(!isPay) return false;
+  if(/박준우|대표/.test(cat + ' ' + memo)) return true;
+  return cat === '월급' && /^(월급|급여)?$/.test(memo.replace(/\s+/g, ''));
+}
+function bizCostOf(t){ return isDeductibleEvidence(t.evidence) ? Math.round(t.amount / 1.1) : t.amount; }
+function firstDataDate(){
+  const d = data.transactions.map(t => t.date).filter(Boolean).sort()[0];
+  return d || todayStr();
+}
+function loadProfitOpts(){
+  if(uiState.profitOpts) return uiState.profitOpts;
+  let saved = null;
+  try{ saved = JSON.parse(localStorage.getItem(PROFIT_OPTS_KEY) || 'null'); }catch(e){}
+  const o = { from: firstDataDate(), to: todayStr(), preset: 'all', sites: null };
+  if(saved){
+    if(saved.preset && saved.preset !== 'custom') o.preset = saved.preset;
+    else if(saved.from && saved.to){ o.preset = 'custom'; o.from = saved.from; o.to = saved.to; }
+    if(Array.isArray(saved.sites)) o.sites = saved.sites;
+  }
+  applyProfitPreset(o);
+  uiState.profitOpts = o;
+  return o;
+}
+function saveProfitOpts(){
+  const o = uiState.profitOpts;
+  try{ localStorage.setItem(PROFIT_OPTS_KEY, JSON.stringify(o)); }catch(e){}
+}
+function applyProfitPreset(o){
+  const t = todayStr(), y = t.slice(0, 4), m = t.slice(0, 7);
+  if(o.preset === 'all'){ o.from = firstDataDate(); o.to = t; }
+  else if(o.preset === 'month'){ o.from = m + '-01'; o.to = t; }
+  else if(o.preset === 'lastmonth'){
+    const lm = shiftMonth(m, -1);
+    const last = new Date(Number(lm.slice(0, 4)), Number(lm.slice(5, 7)), 0).getDate();
+    o.from = lm + '-01'; o.to = `${lm}-${String(last).padStart(2, '0')}`;
+  }
+  else if(o.preset === '3m'){ o.from = shiftMonth(m, -2) + '-01'; o.to = t; }
+  else if(o.preset === 'year'){ o.from = y + '-01-01'; o.to = t; }
+}
+function profitSelectedSites(o){
+  const all = projectSites();
+  if(!o.sites) return all.filter(s => !s.archived).map(s => s.id);
+  return o.sites.filter(id => all.some(s => s.id === id));
+}
+function computeCompanyProfit(o){
+  const siteIds = profitSelectedSites(o);
+  let siteProfit = 0, siteIncome = 0;
+  siteIds.forEach(id => { const st = computeSiteStats(id); siteProfit += st.profit; siteIncome += st.income; });
+  const cost = { ops: 0, sales: 0 }, cnt = { ops: 0, sales: 0 };
+  let salary = 0, salaryCnt = 0;
+  data.transactions.forEach(t => {
+    const site = siteOfTxn(t);
+    if(!site || !site.kind) return;
+    if(!t.date || t.date < o.from || t.date > o.to) return;
+    const v = t.type === 'income' ? -(incomeHasVat(t, site) ? Math.round(t.amount / 1.1) : t.amount) : bizCostOf(t);
+    if(isCeoSalary(t)){ salary += t.amount; salaryCnt++; return; }
+    cost[site.kind] = (cost[site.kind] || 0) + v; cnt[site.kind] = (cnt[site.kind] || 0) + 1;
+  });
+  const total = siteProfit - cost.ops - cost.sales;
+  return { siteIds, siteProfit, siteIncome, cost, cnt, salary, salaryCnt, total, afterSalary: total - salary,
+           margin: siteIncome > 0 ? total / siteIncome * 100 : 0, marginAfter: siteIncome > 0 ? (total - salary) / siteIncome * 100 : 0 };
+}
+function toggleProfitPanel(){ uiState.profitOpen = !uiState.profitOpen; renderProfitSection(); }
+function setProfitPreset(p){ const o = loadProfitOpts(); o.preset = p; applyProfitPreset(o); saveProfitOpts(); renderProfitSection(); }
+function setProfitDate(which, v){
+  const o = loadProfitOpts();
+  if(!v) return;
+  o[which] = v; o.preset = 'custom';
+  if(o.from > o.to){ if(which === 'from') o.to = v; else o.from = v; }
+  saveProfitOpts(); renderProfitSection();
+}
+function toggleProfitSite(id){
+  const o = loadProfitOpts();
+  const cur = profitSelectedSites(o);
+  o.sites = cur.includes(id) ? cur.filter(x => x !== id) : [...cur, id];
+  saveProfitOpts(); renderProfitSection();
+}
+function setProfitSites(mode){
+  const o = loadProfitOpts();
+  if(mode === 'active') o.sites = null;
+  else if(mode === 'all') o.sites = projectSites().map(s => s.id);
+  else o.sites = [];
+  saveProfitOpts(); renderProfitSection();
+}
+function renderProfitSection(){
+  const wrap = document.getElementById('profitSection');
+  if(!wrap) return;
+  const o = loadProfitOpts();
+  if(o.preset !== 'custom') applyProfitPreset(o);
+  const r = computeCompanyProfit(o);
+  const pct = v => (v >= 0 ? '' : '') + v.toFixed(1) + '%';
+  const md = d => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`;
+  const periodTxt = o.from.slice(0, 4) === o.to.slice(0, 4) ? `${md(o.from)}~${md(o.to)}` : `${o.from.slice(2, 4)}.${md(o.from)}~${o.to.slice(2, 4)}.${md(o.to)}`;
+  let html = `<div class="vat-card profit-card" onclick="toggleProfitPanel()">
+    <div class="vc-top"><span class="vc-title">회사 총 이윤</span><span class="vc-q">현장 ${r.siteIds.length}곳 · 운영·영업 ${periodTxt} <span class="chev">${uiState.profitOpen ? '▴' : '▾'}</span></span></div>
+    <div class="vc-amt ${r.total >= 0 ? 'pos' : 'neg'}">${fmt(r.total)} <span class="vc-pct">${r.siteIncome > 0 ? pct(r.margin) : ''}</span></div>
+    <div class="vc-sub">대표 월급 전 · 대표 월급 ${fmt(r.salary)} 따로</div>
+  </div>`;
+  if(uiState.profitOpen){
+    const presets = [['all','전체'],['month','이번 달'],['lastmonth','지난달'],['3m','최근 3개월'],['year','올해']];
+    const sel = r.siteIds;
+    const chip = s => `<div class="chip ${sel.includes(s.id) ? 'active' : ''}" onclick="toggleProfitSite('${s.id}')">${escapeHtml(s.name)}${s.archived ? ' <span class="hint-sm">끝남</span>' : ''}</div>`;
+    const act = projectSites().filter(s => !s.archived), done = projectSites().filter(s => s.archived);
+    html += `<div class="vat-panel profit-panel">
+      <div class="panel-sub" style="margin-top:0;">포함할 현장 <span class="hint-sm">현장 이윤은 기간 없이 전체</span></div>
+      <div class="chip-row">${act.map(chip).join('')}</div>
+      ${done.length ? `<div class="hint-sm" style="margin:8px 0 4px;">끝난 현장</div><div class="chip-row">${done.map(chip).join('')}</div>` : ''}
+      <div class="mini-btns"><button onclick="setProfitSites('active')">진행 현장만</button><button onclick="setProfitSites('all')">전체 현장</button><button onclick="setProfitSites('none')">모두 빼기</button></div>
+      <div class="panel-sub">운영·영업 비용 기간</div>
+      <div class="chip-row">${presets.map(([k, l]) => `<div class="chip ${o.preset === k ? 'active' : ''}" onclick="setProfitPreset('${k}')">${l}</div>`).join('')}</div>
+      <div class="row-2" style="margin-top:8px;">
+        <input type="date" value="${o.from}" onchange="setProfitDate('from', this.value)">
+        <input type="date" value="${o.to}" onchange="setProfitDate('to', this.value)">
+      </div>
+      <div class="cash-flow">
+        <div class="cf-row"><span>현장 이윤 (${r.siteIds.length}곳)</span><span>${fmt(r.siteProfit)}</span></div>
+        <div class="cf-row"><span>− 운영 비용 (${r.cnt.ops || 0}건)</span><span>${fmt(r.cost.ops || 0)}</span></div>
+        <div class="cf-row"><span>− 영업 비용 (${r.cnt.sales || 0}건)</span><span>${fmt(r.cost.sales || 0)}</span></div>
+        <div class="cf-row total"><span>= 총 이윤 (대표 월급 전)</span><span>${fmt(r.total)}</span></div>
+        ${r.siteIncome > 0 ? `<div class="cf-sub">현장 매출 공급가 ${fmt(r.siteIncome)} 대비 ${pct(r.margin)}</div>` : ''}
+      </div>
+      <div class="vat-half">
+        <div class="cf-row"><span>대표 월급 (${r.salaryCnt}건)</span><span>${fmt(r.salary)}</span></div>
+        <div class="cf-row" style="margin-bottom:0;"><span>대표 월급까지 뺀 이윤</span><span class="${r.afterSalary >= 0 ? 'pos' : 'neg'}">${fmt(r.afterSalary)}${r.siteIncome > 0 ? ` (${pct(r.marginAfter)})` : ''}</span></div>
+      </div>
+      <div class="hint-sm" style="margin-top:8px;">운영·영업 비용은 공급가 기준(계산서·카드·현금영수증은 부가세 제외). 대표 월급은 '월급' 항목 중 메모에 박준우·대표가 있거나 메모가 비어 있는 기록이에요.</div>
+    </div>`;
+  }
+  wrap.innerHTML = html;
 }
 
 /* ---------- 현장현황: 분기별 부가세 ----------
