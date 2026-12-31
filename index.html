@@ -807,6 +807,7 @@ const PROCESS_DEFS = [
   { name: '철거',     words: ['철거', '폐기물', '폐기', '마대', '해체'] },
   { name: '설비',     words: ['설비', '배관', '수도', '보일러', '분배기', '난방'] },
   { name: '전기',     words: ['전기', '배선', '콘센트', '스위치', '차단기', '전선'] },
+  { name: '경량',     words: ['경량', '런너', '스터드'] },
   { name: '목공',     words: ['목공', '목수', '석고', '합판', '각재', '몰딩', '걸레받이', '천장', '가벽', '루바'] },
   { name: '타일',     words: ['타일', '줄눈', '압착'] },
   { name: '욕실',     words: ['욕실', '도기', '양변기', '세면대', '수전', '욕조', '샤워', '방수'] },
@@ -2184,7 +2185,7 @@ function renderLaborSiteChips(){
     c.onclick = () => { laborState.siteId = s.id; renderLaborSiteChips(); };
     wrap.appendChild(c);
   });
-  renderSuggestChips('laborWorkSuggest', PROCESS_DEFS.slice(0, 10).map(p => p.name), 'laborWork');
+  renderSuggestChips('laborWorkSuggest', PROCESS_DEFS.slice(0, 11).map(p => p.name), 'laborWork');
 }
 
 function onLaborAmountInput(el){
